@@ -31,12 +31,14 @@ static I64 to_i64(const char *s) { return (I64)strtoll(s, NULL, 10); }
 static void usage(void) {
   fprintf(stderr,
     "hcc -- standalone HolyC compiler (JIT)\n"
-    "usage: hcc run <file.HC>\n"
-    "       hcc interp <file.HC>\n"
+    "usage: hcc run <file.HC> [args...]\n"
+    "       hcc interp <file.HC> [args...]\n"
     "       hcc lex <file.HC>\n"
     "       hcc jit <file.HC> <func> <a> <b>\n"
     "       hcc jitinfo <file.HC>\n"
-    "       hcc dump <file.HC> <func>\n");
+    "       hcc dump <file.HC> <func>\n"
+    "  arguments after the file go to Main(argc, argv) as argv[1..],\n"
+    "  with the file name as argv[0]\n");
 }
 
 static int cmd_lex(HcProgram *p) {
@@ -60,6 +62,17 @@ static Fun *entry_point(HcProgram *p) {
   Fun *m = HcFindFun(p, "Main");
   if (!m) m = HcFindFun(p, "main");
   return m;
+}
+
+/* Run the entry point, honouring its arity: Main(), Main(argc) or
+ * Main(argc, argv). The interpreter already holds the program's own argument
+ * vector (see HcInterpSetArgs), so the arity is all this needs to know. */
+static void run_main(HcInterp *in, HcProgram *p, Fun *m) {
+  if (m && m->nparams == 0) {
+    (void)HcInterpCallFun(in, m, NULL, 0);
+    return;
+  }
+  (void)HcInterpRunProgram(in, p);
 }
 
 int main(int argc, char **argv) {
@@ -91,9 +104,15 @@ int main(int argc, char **argv) {
 
   in = HcInterpNew(p);
 
+  /* Everything after the file name belongs to the program, with the file name
+   * itself as argv[0] so Main(argc, argv) sees a conventional vector. */
+  HcInterpSetArgs(in, argc - 2, argv + 2);
+
   if (!strcmp(cmd, "interp")) {
     int rc;
+    Fun *m = entry_point(p);
     rc = HcInterpRunProgram(in, p);
+    (void)m;
     HcInterpFree(in);
     HcProgramFree(p);
     return rc;
@@ -152,11 +171,17 @@ int main(int argc, char **argv) {
       Fun *m = entry_point(p);
 
       if (m) {
-        /* Compiled code runs Main; anything else falls back, as before. */
-        if (HcJitIsCompiled(jit, m->name)) {
+        /* Top-level globals are defined before anything runs, whichever
+         * engine runs the entry point: a compiled Main that touches a global
+         * is demoted by the JIT, so the interpreter's copy is the only one. */
+        HcInterpInitGlobals(in, p);
+        /* Compiled code takes no arguments here: a Main that wants argc/argv
+         * is interpreted, because building its argument vector is the host's
+         * job. That keeps `run` and `interp` in agreement. */
+        if (m->nparams == 0 && HcJitIsCompiled(jit, m->name)) {
           HcJitCall0(jit, m->name);
         } else {
-          HcInterpCallFun(in, m, NULL, 0);
+          run_main(in, p, m);
         }
         HcJitFree(jit);
         HcInterpFree(in);

@@ -1,0 +1,23 @@
+sizes=1 2 4 8 8 16 8
+globals=1 14
+table=10 20 30 40 sum=100
+local=abcde arr5=25 arr7=49
+sum_arr=140
+deref=1235 via_pp=1235
+*p after +=10: 1245
+ptrarith=10 30 diff=4
+after_dec=0
+typed=44 -5 4464 -30000 4000000000 -2000000000 1234567890123 -1234567890123 5.000000
+cast8=44 cast32=-1294967296
+point=(1,2)
+point=(30,40)
+rect area=1102 tag=7
+offsets: Rect=40 Point=16 Pair=2
+union=513 1 2
+pts=0 1 2 4
+list_sum=60 head=30 next=20
+tail=10
+g_buf=012345 len=6
+little_endian=2 0
+roundtrip=1
+sizeof_expr=8 8 32

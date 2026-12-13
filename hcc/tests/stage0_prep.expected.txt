@@ -1,0 +1,9 @@
+answer=42 neg=-100 sum=6 nested=42
+flags=1 1 2
+ladder=11 undef_test=1 reassigned=2
+include=4 6 1 1
+else_branch=1
+greet=included! name=defs
+greeting_len=18 mask=255 shifted=48 u8max=255
+macro_comments=17 18
+count=3 total=5 arr2=4

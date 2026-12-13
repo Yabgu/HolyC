@@ -23,8 +23,9 @@
 #define LEX_NEGEXP    2.5E-3
 #define LEX_SUM(a, b) \
   ((a) + (b))
-#include "hcrt.h"
-#include "Lex.HC"
+// The include targets live beside this file: the preprocessor resolves a
+// quoted name relative to the including file first.
+#include "lex_inc.HC"
 
 class CShape
 {

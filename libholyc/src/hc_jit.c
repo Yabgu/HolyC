@@ -237,6 +237,98 @@ static void emit_jcc(JC *j, U8 cc, int L) {
 static void jc_expr(JC *j, Ex *x);
 static void jc_stmt(JC *j, St *s);
 
+/* Fold a case label. A label that is not a compile-time constant has no native
+ * form here, so the function falls back to the interpreter rather than
+ * guessing. */
+static int jc_const(JC *j, Ex *e, I64 *out) {
+  if (!e) return 0;
+  switch (e->k) {
+    case E_INT:
+    case E_CHAR:
+      *out = e->i;
+      return 1;
+    case E_UN: {
+      I64 v;
+      if (!jc_const(j, e->l, &v)) return 0;
+      if (e->s[0] == '-') { *out = -v; return 1; }
+      if (e->s[0] == '~') { *out = ~v; return 1; }
+      if (e->s[0] == '!') { *out = !v; return 1; }
+      return 0;
+    }
+    case E_BIN: {
+      I64 a, b;
+      if (!jc_const(j, e->l, &a) || !jc_const(j, e->r, &b)) return 0;
+      if (!strcmp(e->s, "+")) { *out = a + b; return 1; }
+      if (!strcmp(e->s, "-")) { *out = a - b; return 1; }
+      if (!strcmp(e->s, "*")) { *out = a * b; return 1; }
+      if (!strcmp(e->s, "/") && b) { *out = a / b; return 1; }
+      if (!strcmp(e->s, "%") && b) { *out = a % b; return 1; }
+      if (!strcmp(e->s, "<<")) { *out = a << b; return 1; }
+      if (!strcmp(e->s, ">>")) { *out = a >> b; return 1; }
+      if (!strcmp(e->s, "&")) { *out = a & b; return 1; }
+      if (!strcmp(e->s, "|")) { *out = a | b; return 1; }
+      if (!strcmp(e->s, "^")) { *out = a ^ b; return 1; }
+      return 0;
+    }
+    case E_CAST:
+      return jc_const(j, e->l, out);
+    default:
+      return 0;
+  }
+}
+
+/* switch: compare the selector against each label once, jump to the matching
+ * body, then emit the bodies in source order so fall-through is free. */
+static void jc_switch(JC *j, St *s) {
+  St *cs;
+  int ncase, i = 0, slot, Lend, Ldflt = -1;
+  int labels[64];
+
+  ncase = 0;
+  for (cs = s->cases; cs; cs = cs->next) ncase++;
+  if (ncase > 64 || j->nloop >= MAX_LOOPS) { j->failed = 1; return; }
+
+  Lend = new_label(j);
+
+  /* One slot holds the selector for every comparison. */
+  slot = jc_declare(j, "$switch");
+  if (slot < 0) return;
+  jc_expr(j, s->e);
+  mov_mem_r(&j->e, slot, R_AX);
+
+  for (cs = s->cases; cs; cs = cs->next, i++) {
+    labels[i] = new_label(j);
+    if (!cs->e) { Ldflt = labels[i]; continue; }
+    {
+      I64 v;
+      if (!jc_const(j, cs->e, &v)) { j->failed = 1; return; }
+      mov_r_mem(&j->e, R_AX, slot);
+      mov_r_imm64(&j->e, R_CX, v);
+      em(&j->e, 0x48); em(&j->e, 0x39); em(&j->e, 0xC8);   /* cmp rax,rcx */
+      emit_jcc(j, 0x84, labels[i]);                        /* je  */
+    }
+  }
+  emit_jmp(j, Ldflt >= 0 ? Ldflt : Lend);
+
+  /* Bodies, in order: a frame whose break target is the end and whose
+   * continue target is the enclosing loop's (or none). */
+  {
+    int have_cont = j->nloop > 0;
+    int cont = have_cont ? j->cont[j->nloop - 1] : -1;
+    j->brk[j->nloop] = Lend;
+    j->cont[j->nloop] = cont;
+    j->nloop++;
+    i = 0;
+    for (cs = s->cases; cs; cs = cs->next, i++) {
+      bind_label(j, labels[i]);
+      jc_stmt(j, cs->body);
+      if (j->failed) { j->nloop--; return; }
+    }
+    j->nloop--;
+  }
+  bind_label(j, Lend);
+}
+
 static int argreg(int i) {
 #ifdef _WIN32
   static const int r[] = { R_CX, R_DX, R_R8, R_R9 };
@@ -553,9 +645,13 @@ static void jc_stmt(JC *j, St *s) {
 
       case S_DECL: {
         St *d;
-        for (d = s->body; d; d = d->body) {
+        /* The node is the first declarator; `body` chains the rest. */
+        for (d = s; d; d = d->body) {
           int slot;
-          if (d->type && !strcmp(d->type, "F64")) { j->failed = 1; return; }
+          /* Only integer scalars live in the JIT's I64 slot model. A pointer,
+           * array or class local needs real memory, so the whole function
+           * goes to the interpreter instead of being miscompiled. */
+          if (!d->type || d->type->k != TY_INT) { j->failed = 1; return; }
           slot = jc_declare(j, d->name);
           if (slot < 0) return;
           if (d->e) { jc_expr(j, d->e); mov_mem_r(&j->e, slot, R_AX); }
@@ -656,9 +752,20 @@ static void jc_stmt(JC *j, St *s) {
         break;
 
       case S_CONTINUE:
-        if (!j->nloop) { j->failed = 1; return; }
+        /* A switch frame carries the enclosing loop's continue target (or -1),
+         * so `continue` inside a switch reaches the loop it is nested in. */
+        if (!j->nloop || j->cont[j->nloop - 1] < 0) { j->failed = 1; return; }
         emit_jmp(j, j->cont[j->nloop - 1]);
         break;
+
+      case S_SWITCH:
+        jc_switch(j, s);
+        break;
+
+      case S_CASE:
+        j->failed = 1;      /* only reachable through S_SWITCH */
+        return;
+
     }
   }
 }
@@ -677,9 +784,12 @@ static int jc_compile(HcJit *jit, Fun *f, U8 **entry, I64 *size) {
   j.e.cap = jit->arena.size - jit->arena.used;
   if (j.e.cap < 0) j.e.cap = 0;
 
-  /* floats are not in this backend; refuse rather than miscompile */
+  /* This backend models every value as one I64. Floats, pointers, classes and
+   * arrays have no representation here, so refuse them and let the
+   * interpreter run the function: parity is preserved by not guessing. */
+  if (f->ret && f->ret->k != TY_INT && f->ret->k != TY_VOID) return FALSE;
   for (i = 0; i < f->nparams; i++)
-    if (f->param_types && f->param_types[i] && !strcmp(f->param_types[i], "F64"))
+    if (!f->param_types || !f->param_types[i] || f->param_types[i]->k != TY_INT)
       return FALSE;
   if (f->nparams > 4) return FALSE;
 

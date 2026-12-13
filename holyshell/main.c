@@ -106,7 +106,7 @@ static char *str_append(char *buf, size_t *len, size_t *cap, const char *s) {
 /* ------------------------------------------------------------------ */
 
 static int is_void_return(Fun *f) {
-  return !f->ret_type || !strcmp(f->ret_type, "U0") || !strcmp(f->ret_type, "I0");
+  return HcTypeIsVoid(f->ret);
 }
 
 /* Native-call hook: hand a call to compiled code when the mode and the
@@ -323,12 +323,13 @@ static int repl(Shell *sh) {
 /* script mode                                                          */
 /* ------------------------------------------------------------------ */
 
-static int run_script(Shell *sh, const char *path) {
+static int run_script(Shell *sh, const char *path, int argc, char **argv) {
   HcProgram *p = sh->p;
   char *src = HcReadFile(p, path);
   Fun *m;
 
   HcLoad(p, src, path, NULL);
+  HcInterpSetArgs(sh->in, argc, argv);
 
   if (sh->mode == MODE_JIT) shell_recompile(sh);
 
@@ -336,10 +337,17 @@ static int run_script(Shell *sh, const char *path) {
   if (!m) m = HcFindFun(p, "main");
 
   if (m) {
-    if (sh->mode == MODE_JIT && HcJitIsCompiled(sh->jit, m->name)) {
+    /* Globals exist before the entry point runs, in both modes. */
+    HcInterpInitGlobals(sh->in, p);
+    /* A compiled entry point takes (I64, I64) at most, so Main(argc, argv)
+     * is interpreted: argv is a real char ** the emitted code cannot build. */
+    if (sh->mode == MODE_JIT && m->nparams == 0 &&
+        HcJitIsCompiled(sh->jit, m->name)) {
       HcJitCall0(sh->jit, m->name);
     } else {
-      HcInterpCallFun(sh->in, m, NULL, 0);
+      /* Anything else is interpreted, including Main(argc, argv): argv is a
+       * real vector that only the host can build. */
+      HcInterpRunProgram(sh->in, p);
     }
     return 0;
   }
@@ -385,12 +393,12 @@ static int shell_open(Shell *sh) {
 /* Run a script or a session. The setjmp region lives here rather than in main
  * so that no local in main is live across a longjmp (which GCC rightly warns
  * about: such locals may be clobbered). */
-static int shell_session(Shell *sh, const char *file) {
+static int shell_session(Shell *sh, const char *file, int argc, char **argv) {
   HcProgram *p = sh->p;
 
   if (HC_TRY(p) == 0) {
     int rc;
-    if (file) rc = run_script(sh, file);
+    if (file) rc = run_script(sh, file, argc, argv);
     else { repl(sh); rc = 0; }
     HcErrorLeave(p);
     return rc;
@@ -405,7 +413,10 @@ static int shell_session(Shell *sh, const char *file) {
 int main(int argc, char **argv) {
   ShellMode mode = MODE_JIT;
   const char *file = NULL;
+  int file_index = -1;
   Shell sh;
+  int file_argc = 0;
+  char **file_argv = NULL;
   int i, rc;
 
   for (i = 1; i < argc; i++) {
@@ -416,17 +427,22 @@ int main(int argc, char **argv) {
     } else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
       usage(stdout);
       return 0;
-    } else if (argv[i][0] == '-') {
+    } else if (argv[i][0] == '-' && !file) {
       fprintf(stderr, "holyshell: unknown option '%s'\n", argv[i]);
       usage(stderr);
       return 1;
     } else if (!file) {
       file = argv[i];
-    } else {
-      fprintf(stderr, "holyshell: unexpected argument '%s'\n", argv[i]);
-      usage(stderr);
-      return 1;
+      file_index = i;
     }
+    /* Anything after the script name is a program argument, not ours. */
+  }
+
+  /* The script, then everything after it: argv[0] is the script name, so a
+   * program that wants its first user argument reads argv[1]. */
+  if (file) {
+    file_argc = argc - file_index;
+    file_argv = argv + file_index;
   }
 
   memset(&sh, 0, sizeof(sh));
@@ -439,7 +455,7 @@ int main(int argc, char **argv) {
 
   rc = shell_open(&sh);
   if (rc == 0) {
-    rc = shell_session(&sh, file);
+    rc = shell_session(&sh, file, file_argc, file_argv);
     HcJitFree(sh.jit);
   }
 

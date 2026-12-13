@@ -114,6 +114,78 @@ add_test(NAME hcc_jitinfo_fib
 set_tests_properties(hcc_jitinfo_fib PROPERTIES
   PASS_REGULAR_EXPRESSION "jit:.*Fib\\(")
 
+# ------------------------------------------------- Stage 0 differential tests
+# Each of these compiles and runs a program through `hcc run` (JIT, with a
+# clean interpreter fallback for what the integer backend cannot emit) and
+# through `hcc interp`, then requires byte-identical stdout. Most also pin the
+# transcript, so a change that moves both engines together is still a failure.
+# run_diff.cmake does the comparison; see hcc/tests/run_diff.cmake.
+set(HOLYC_RUN_DIFF "${HOLYC_TESTS}/run_diff.cmake")
+
+function(holyc_stage0_diff name src)
+  add_test(NAME ${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DHCC=$<TARGET_FILE:hcc>
+      -DSRC=${HOLYC_TESTS}/${src}
+      -DEXPECT=${HOLYC_TESTS}/${ARGN}
+      -P ${HOLYC_RUN_DIFF})
+endfunction()
+
+holyc_stage0_diff(stage0_prep      stage0_prep.HC      stage0_prep.expected.txt)
+holyc_stage0_diff(stage0_ptr_class stage0_ptr_class.HC stage0_ptr_class.expected.txt)
+holyc_stage0_diff(stage0_switch    stage0_switch.HC    stage0_switch.expected.txt)
+
+# The I/O test writes a file, so it is given a path inside the build tree and
+# only the engine-agreement guarantee is pinned (its transcript contains the
+# path's size, which is stable, and its content, which is not path-dependent;
+# the argument is what makes the two runs agree).
+add_test(NAME stage0_io
+  COMMAND ${CMAKE_COMMAND}
+    -DHCC=$<TARGET_FILE:hcc>
+    -DSRC=${HOLYC_TESTS}/stage0_io.HC
+    -DEXPECT=${HOLYC_TESTS}/stage0_io.expected.txt
+    "-DARGS=${CMAKE_CURRENT_BINARY_DIR}/stage0_io_tmp.txt"
+    -P ${HOLYC_RUN_DIFF})
+
+# argv and Exit(code). Differential on both counts, plus the exit status.
+add_test(NAME stage0_argv
+  COMMAND ${CMAKE_COMMAND}
+    -DHCC=$<TARGET_FILE:hcc>
+    -DSRC=${HOLYC_TESTS}/stage0_argv.HC
+    "-DARGS=one;two three"
+    -P ${HOLYC_RUN_DIFF})
+
+# switch must be emitted natively: `interp:` listing nothing proves it.
+add_test(NAME stage0_switch_native
+  COMMAND hcc jitinfo "${HOLYC_TESTS}/stage0_switch.HC")
+set_tests_properties(stage0_switch_native PROPERTIES
+  PASS_REGULAR_EXPRESSION "interp: \\(none\\)")
+
+# A pointer/class program has no native form yet, so it must fall back cleanly
+# (and, per the differential tests above, still produce identical output).
+add_test(NAME stage0_ptr_class_fallback
+  COMMAND hcc jitinfo "${HOLYC_TESTS}/stage0_ptr_class.HC")
+set_tests_properties(stage0_ptr_class_fallback PROPERTIES
+  PASS_REGULAR_EXPRESSION "interp:.*Main")
+
+# Preprocessor guards: a cycle and a missing target are diagnostics, not hangs.
+add_test(NAME stage0_include_cycle
+  COMMAND hcc lex "${HOLYC_TESTS}/pp_cycle.HC")
+set_tests_properties(stage0_include_cycle PROPERTIES
+  PASS_REGULAR_EXPRESSION "include cycle")
+
+add_test(NAME stage0_include_missing
+  COMMAND hcc lex "${HOLYC_TESTS}/pp_missing.HC")
+set_tests_properties(stage0_include_missing PROPERTIES
+  PASS_REGULAR_EXPRESSION "cannot find")
+
+# #include resolves beside the including file, so the fixtures work from any
+# working directory - including the build tree ctest runs in.
+add_test(NAME stage0_include_relative
+  COMMAND hcc run "${HOLYC_TESTS}/stage0_prep.HC")
+set_tests_properties(stage0_include_relative PROPERTIES
+  PASS_REGULAR_EXPRESSION "greet=included!")
+
 # ---------------------------------------------------------- holyshell
 add_test(NAME holyshell_script
   COMMAND holyshell "${HOLYC_TESTS}/hello.HC")

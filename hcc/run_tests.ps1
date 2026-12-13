@@ -185,6 +185,80 @@ $runErrOut = ((@('Nope(1);', '2 + 2;', ':q') -join "`n" | & $shell) | Out-String
 Check 'holyshell REPL reports a runtime error' ($runErrOut -match 'runtime error:.*Nope') $true
 Check 'holyshell REPL survives a runtime error' ($runErrOut -match '(?m)^4$') $true
 
+# ------------------------------------------------- 10. Stage 0 language surface
+# The milestone's promise: `run` (JIT, with clean interpreter fallback) and
+# `interp` (the reference interpreter) agree on every program. Each stage0 file
+# is checked twice over: identical output in both engines, and an exact match
+# against a recorded transcript, so a drift in *both* engines still fails.
+
+# A temp file inside the build tree, so the I/O test never depends on the
+# current directory and never writes outside it.
+$tmpFile = Join-Path $here 'build\stage0_io_tmp.txt'
+
+$stage0 = @(
+  @{ File = 'stage0_prep.HC';      Args = @() },
+  @{ File = 'stage0_ptr_class.HC'; Args = @() },
+  @{ File = 'stage0_switch.HC';    Args = @() },
+  @{ File = 'stage0_io.HC';        Args = @($tmpFile) }
+)
+
+foreach ($t in $stage0) {
+  $path = Join-Path $here "tests\$($t.File)"
+  $run    = Run-Hcc (@('run', $path) + $t.Args)
+  $interp = Run-Hcc (@('interp', $path) + $t.Args)
+
+  Same $t.File $run.Out $interp.Out
+  Check "$($t.File) exits 0" $run.Code 0
+  Check "$($t.File) interpreter exits 0" $interp.Code 0
+
+  # Recorded transcript: catch a change that moves both engines together.
+  $expectPath = Join-Path $here ("tests\$($t.File -replace '\.HC$', '.expected.txt')")
+  if (Test-Path $expectPath) {
+    $want = ((Get-Content -Raw $expectPath) -replace "`r", '').TrimEnd()
+    Check "$($t.File) output" $run.Out $want
+  }
+}
+
+# switch/case/dft is a core control construct, so it must compile natively.
+$info = (Run-Hcc @('jitinfo', (Join-Path $here 'tests\stage0_switch.HC'))).Out
+Check 'stage0_switch compiles natively' ($info -match 'interp: \(none\)') $true
+
+# Pointers, classes and arrays are beyond the integer-slot backend, so those
+# functions are interpreted: the documented fallback, whose output the checks
+# above already prove identical to compiled code.
+$info = (Run-Hcc @('jitinfo', (Join-Path $here 'tests\stage0_ptr_class.HC'))).Out
+Check 'stage0_ptr_class falls back to interpreter' ($info -match 'interp:.*Main') $true
+
+# ------------------------------------------------------- 11. argv and Exit
+# Main(argc, argv) receives the file name as argv[0] and each extra argument
+# after it, in both engines; Exit(code) ends the program with that code.
+$argFile = Join-Path $here 'tests\stage0_argv.HC'
+if (-not (Test-Path $argFile)) { throw "missing argv test: $argFile" }
+
+$r = Run-Hcc @('run', $argFile, 'one', 'two three')
+Check 'argv argc' (Lines $r.Out)[0] 'argc=3'
+Check 'argv[0] names the script' ($r.Out -match 'argv0_has_hc=1') $true
+Check 'argv[1]' ($r.Out -match '(?m)^1=one$') $true
+Check 'argv[2] keeps its embedded space' ($r.Out -match '(?m)^2=two three$') $true
+Same 'argv' $r.Out (Run-Hcc @('interp', $argFile, 'one', 'two three')).Out
+
+$r = Run-Hcc @('run', $argFile)
+Check 'argv with no extra arguments' (Lines $r.Out)[0] 'argc=1'
+
+$r = Run-Hcc @('run', $argFile, '--exit', '3')
+Check 'Exit(3) under run' $r.Code 3
+$r = Run-Hcc @('interp', $argFile, '--exit', '3')
+Check 'Exit(3) under interp' $r.Code 3
+
+# ------------------------------------------------- 12. preprocessor guards
+# #include resolves beside the including file, so the fixture works from any
+# working directory (ctest runs from the build tree). Cycles and missing
+# targets are diagnostics, not hangs.
+$prep = Run-Hcc @('run', (Join-Path $here 'tests\stage0_prep.HC'))
+Check 'include resolves beside the includer' ($prep.Out -match 'greet=included!') $true
+Check 'include cycle is reported' ((Run-Hcc @('lex', (Join-Path $here 'tests\pp_cycle.HC'))).Out -match 'include cycle') $true
+Check 'missing include is reported' ((Run-Hcc @('lex', (Join-Path $here 'tests\pp_missing.HC'))).Out -match 'cannot find') $true
+
 Write-Output ''
 Write-Output ("{0} passed, {1} failed" -f $pass, $fail)
 if ($fail -gt 0) { exit 1 }

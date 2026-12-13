@@ -1,0 +1,23 @@
+argc_ge_2=1
+argv1_ok=1
+malloc=7 9
+calloc_zero=1
+memset=65 65 0
+memcpy=holyc
+strlen=5 4
+strcmp_eq=0
+strcmp_ab=1
+strcmp_ba=1
+strcpy=copied
+strprint=alpha-beta
+mstrprint=mstr 42 done
+filewrite=18
+fileread=1
+filesize=18
+filetext=line one
+line two
+filebytes=108 10 10
+filesize2=18
+dirfile_yes=1
+dirfile_no=0
+built=0,1,4,9,
