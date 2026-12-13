@@ -1,0 +1,28 @@
+// A scripted HolyShell session, piped in on stdin by the tests.
+// Defines a function across several lines, uses it, accumulates globals,
+// runs a multi-line block, switches mode, and resets.
+I64 Twice(I64 x)
+{
+  return x * 2;
+}
+
+:funs
+Twice(21);
+
+I64 total = 0;
+I64 i;
+for (i = 1; i <= 4; i++) {
+  total = total + i;
+}
+total;
+"%d\n", total;
+
+:mode
+:mode interp
+Twice(5);
+:mode jit
+Twice(50);
+
+:reset
+:funs
+:quit

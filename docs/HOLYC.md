@@ -139,12 +139,30 @@ accepted and run wrong.
 
 ## Shape of the implementation
 
-`hcc.c` is a single translation unit, 2,137 lines, depending only on libc. The
-emitter writes raw bytes with no assembler and no external toolchain, so the
-whole compiler is one file to drop somewhere. That is the property that makes it
-plausible to embed in a small environment; it has not been built for TempleOS
-itself, and the arena currently comes from `VirtualAlloc`/`mmap`, not from
+`libholyc/` is a static library of three modules over one state struct:
+
+| file | holds |
+| --- | --- |
+| `hc_front.h/.c` | tokens, lexer, parser, AST, bump arena, diagnostics |
+| `hc_interp.h/.c` | values, scopes, builtins, the reference interpreter |
+| `hc_jit.h/.c` | the x86-64 emitter, ABI mapping, arena, execution |
+
+All compiler state lives in one `HcProgram` (AST, strings, diagnostics) plus
+one `HcInterp` (globals) and one `HcJit` (arena and emitted code). There is no
+mutable file-scope state in the library, so two sessions can share a process
+and a shell can reset by dropping the arena the AST lives in. Errors are
+reported through `HcError()`, which longjmps to an armed `HC_TRY` trap or
+exits(1) when there is none -- that is what lets a REPL survive a typo and the
+CLI stay a one-shot program.
+
+The emitter writes raw bytes with no assembler and no external toolchain. The
+library is C99 and depends only on libc (plus the host's `VirtualAlloc`/
+`mmap`), which is what makes it plausible to embed in a small environment; it
+has not been built for TempleOS itself, and the arena does not come from
 TempleOS heaps.
+
+`hcc/hcc_main.c` is the CLI over it and `holyshell/main.c` is the REPL and
+script runner. Both are drivers: neither contains language logic.
 
 ## Relationship to the real compiler
 

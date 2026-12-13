@@ -4,13 +4,14 @@ Two tracks live here. Both aim at the same thing: HolyC as its own language,
 on a plain host, with no TempleOS underneath.
 
 **Track B — `hcc` (works today).** A native HolyC compiler: lexer, parser,
-function-level x86-64 JIT, and an interpreter as the reference/fallback.
+function-level x86-64 JIT, and an interpreter as the reference/fallback, built
+as a reusable C99 library (`libholyc`) behind a CLI and a shell.
 No kernel, no Adam, no DolDoc.
 See [docs/HOLYC.md](docs/HOLYC.md).
 
 ```
-pwsh -File HolyC\hcc\build.ps1      # build
-pwsh -File HolyC\hcc\run_tests.ps1  # 35 acceptance checks
+pwsh -File HolyC\hcc\build.ps1      # build hcc + holyshell
+pwsh -File HolyC\hcc\run_tests.ps1  # 53 acceptance checks
 ```
 
 ```
@@ -20,7 +21,7 @@ Fib(0)=0
 Fib(9)=34
 
 $ HolyC\hcc\build\hcc.exe jitinfo HolyC\hcc\tests\fib.HC
-jit: Main(123B) Fib(235B)  total 358B in 1048576B arena
+jit: Main(298B) Fib(235B)  total 533B in 1048576B arena
 interp: (none)
 ```
 
@@ -42,17 +43,29 @@ that arena.
 
 ```
 HolyC/
-  docs/HOLYC.md     the standalone language, code generation, limits (Track B)
-  docs/PLAN.md      extraction plan, measured seam, LLVM analysis (Track A)
-  hcc/hcc.c         the whole compiler + JIT, single file
-  hcc/examples/     integer programs, fully compiled: gcd, collatz, primes
-  hcc/tests/        hello, fib, core (floats), params, mix
-  hcc/build.ps1     build
-  hcc/run_tests.ps1 35 checks incl. compiled == interpreted
-  spike/include/    hcrt.h, jit.h
-  spike/src/        hcrt.c, jit.c
-  spike/tests/      test_main.c
-  spike/build.ps1   build + run
+  docs/HOLYC.md      the standalone language, code generation, limits (Track B)
+  docs/PLAN.md       extraction plan, measured seam, LLVM analysis (Track A)
+  libholyc/include/  hc_front.h, hc_interp.h, hc_jit.h -- the reusable library
+  libholyc/src/      hc_front.c, hc_interp.c, hc_jit.c
+  hcc/hcc_main.c     the CLI: run, interp, lex, jit, jitinfo, dump
+  hcc/examples/      integer programs, fully compiled: gcd, collatz, primes
+  hcc/tests/         hello, fib, core (floats), params, mix
+  hcc/build.ps1      build hcc + holyshell (MSVC /W4)
+  hcc/run_tests.ps1  53 checks incl. compiled == interpreted and the REPL
+  holyshell/main.c   the REPL and script runner
+  holyshell/tests/   a scripted session and its expected output
+  spike/include/     hcrt.h, jit.h
+  spike/src/         hcrt.c, jit.c
+  spike/tests/       test_main.c
+  spike/build.ps1    build + run
+```
+
+`libholyc` is a static library holding the front end, the interpreter and the
+JIT, with `hcrt` and the executable arena linked in from `spike/`. Both `hcc`
+and `holyshell` are thin drivers over it. Build either way:
+
+```
+cmake -S . -B build && cmake --build build && ctest --test-dir build
 ```
 
 Nothing in `Compiler/` has been modified. The TempleOS tree builds as before.

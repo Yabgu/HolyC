@@ -1,7 +1,14 @@
-# build.ps1 -- build the standalone HolyC front end (hcc).
+# build.ps1 -- build hcc and holyshell against libholyc, with MSVC at /W4.
+#
+#   pwsh -File hcc/build.ps1
+#
+# Outputs hcc/build/hcc.exe and hcc/build/holyshell.exe. Sources come from
+# libholyc/ (the library), spike/src (hcrt + the executable arena) and
+# hcc/hcc_main.c. No TempleOS checkout, no assembler.
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $here
 $out  = Join-Path $here 'build'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
@@ -16,16 +23,35 @@ if (Test-Path $vswhere) {
 }
 if (-not $vcvars) { throw 'vcvars64.bat not found; install the MSVC x64 C++ tools' }
 
-$inc    = Join-Path $here '..\spike\include'
-$jitSrc = Join-Path $here '..\spike\src\jit.c'
-$src    = Join-Path $here 'hcc.c'
+$inc = @(
+  (Join-Path $root 'libholyc\include'),
+  (Join-Path $root 'spike\include')
+)
+$incArgs = ($inc | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
+
+$lib = @(
+  (Join-Path $root 'libholyc\src\hc_front.c'),
+  (Join-Path $root 'libholyc\src\hc_interp.c'),
+  (Join-Path $root 'libholyc\src\hc_jit.c'),
+  (Join-Path $root 'spike\src\hcrt.c'),
+  (Join-Path $root 'spike\src\jit.c')
+)
+
+$targets = @(
+  @{ Exe = 'hcc.exe';       Main = (Join-Path $here 'hcc_main.c') },
+  @{ Exe = 'holyshell.exe'; Main = (Join-Path $root 'holyshell\main.c') }
+)
 
 Push-Location $out
 try {
-  $line = 'call "' + $vcvars + '" >nul && cl /nologo /W4 /O2 /I"' + $inc + '" /Fe:hcc.exe "' + $src + '" "' + $jitSrc + '" /link /SUBSYSTEM:CONSOLE'
-  cmd /c $line
-  if ($LASTEXITCODE -ne 0) { throw "compile failed with exit code $LASTEXITCODE" }
-  Write-Output "built $out\hcc.exe"
+  foreach ($t in $targets) {
+    $srcs = (@($t.Main) + $lib | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $line = 'call "' + $vcvars + '" >nul && cl /nologo /W4 /O2 ' + $incArgs +
+            ' /Fe:' + $t.Exe + ' ' + $srcs + ' /link /SUBSYSTEM:CONSOLE'
+    cmd /c $line
+    if ($LASTEXITCODE -ne 0) { throw "compile of $($t.Exe) failed with exit code $LASTEXITCODE" }
+    Write-Output ("built {0}" -f (Join-Path $out $t.Exe))
+  }
 }
 finally {
   Pop-Location

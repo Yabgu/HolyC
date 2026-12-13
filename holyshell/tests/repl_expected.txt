@@ -1,0 +1,11 @@
+Twice                    jit
+42
+10
+10
+mode: jit
+mode: interp
+10
+mode: jit
+100
+reset
+(no functions defined)

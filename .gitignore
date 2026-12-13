@@ -1,5 +1,6 @@
-# build outputs from build.ps1
+# build outputs from build.ps1 and CMake
 build/
+build-*/
 *.obj
 *.exe
 *.pdb

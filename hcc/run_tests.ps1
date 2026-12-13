@@ -121,6 +121,70 @@ Check 'lex fixture hides line-comment sentinel' ($r.Out -match 'line_sentinel_BB
 Check 'lex fixture keeps keywords' ($r.Out -match '\bclass\b' -and $r.Out -match '\bswitch\b' -and $r.Out -match '\bcase\b') $true
 Check 'lex fixture keeps multi-char constant' ($r.Out -match 'CHAR') $true
 
+# ----------------------------------------------------- 8. holyshell scripts
+# HolyShell links the same libholyc the CLI does, so a script must produce the
+# same output in either mode. The shell lives beside hcc.exe.
+$shell = Join-Path $here 'build\holyshell.exe'
+if (-not (Test-Path $shell)) { throw "missing holyshell: $shell (run build.ps1)" }
+
+function Run-Shell([string[]]$a) {
+  $out = & $shell @a 2>&1
+  return @{
+    Code = $LASTEXITCODE
+    Out  = (($out | Out-String) -replace "`r", '').Trim()
+  }
+}
+
+$s = Run-Shell @((Join-Path $here 'tests\fib.HC'))
+Check 'holyshell fib script' $s.Code 0
+Check 'holyshell fib matches hcc run' $s.Out (Run-Hcc @('run', (Join-Path $here 'tests\fib.HC'))).Out
+
+$s = Run-Shell @('--interp', (Join-Path $here 'tests\fib.HC'))
+Check 'holyshell --interp fib matches hcc interp' $s.Out (Run-Hcc @('interp', (Join-Path $here 'tests\fib.HC'))).Out
+
+$s = Run-Shell @('--jit', (Join-Path $here 'tests\core.HC'))
+Same 'holyshell --jit core matches interpreter' $s.Out (Run-Hcc @('interp', (Join-Path $here 'tests\core.HC'))).Out
+
+$s = Run-Shell @((Join-Path $here 'examples\gcd.HC'))
+Check 'holyshell gcd example' $s.Out "gcd(1071,462)=21`nlcm(21,6)=42`ngcd(17,5)=1"
+
+# Missing file: a diagnostic on stderr and a non-zero exit, not a crash.
+$s = Run-Shell @((Join-Path $here 'tests\does_not_exist.HC'))
+Check 'holyshell missing file exits non-zero' ($s.Code -ne 0) $true
+Check 'holyshell missing file reports the open failure' ($s.Out -match 'cannot open') $true
+
+# ------------------------------------------------------- 9. holyshell REPL
+# Piped sessions are the automated-test path: no prompt, no greeting, and
+# definitions, globals, mode switches and :reset all behave as documented.
+$session = Join-Path $here '..\holyshell\tests\repl_session.txt'
+$expect  = Join-Path $here '..\holyshell\tests\repl_expected.txt'
+if (-not (Test-Path $session)) { throw "missing REPL session: $session" }
+$piped = ((Get-Content -Raw $session | & $shell) | Out-String) -replace "`r", ''
+$piped = $piped.TrimEnd()
+$wanted = ((Get-Content -Raw $expect) -replace "`r", '').TrimEnd()
+Check 'holyshell piped REPL output' $piped $wanted
+
+# A session-level check that does not depend on the fixture file: functions
+# defined interactively are callable, and an expression is echoed.
+$inline = @('I64 Sq(I64 n) {', '  return n * n;', '}', 'Sq(9);', ':q') -join "`n"
+$inlineOut = (($inline | & $shell) | Out-String) -replace "`r", ''
+Check 'holyshell REPL evaluates a defined function' (($inlineOut.Trim()) -eq '81') $true
+
+# Errors are caught, not fatal: the session keeps going after a bad line.
+# Note that "1 +" is NOT an error: the next line continues the expression.
+$errSession = @('1 + * 2;', '2 + 2;', ':q') -join "`n"
+$errOut = (($errSession | & $shell) | Out-String) -replace "`r", ''
+Check 'holyshell REPL survives a syntax error' ($errOut -match 'error:') $true
+Check 'holyshell REPL keeps running after an error' ($errOut -match '(?m)^4$') $true
+
+# An expression left open on one line continues on the next, and a runtime
+# error (not a parse error) is also contained.
+$contOut = ((@('1 +', '2 + 2;', ':q') -join "`n" | & $shell) | Out-String) -replace "`r", ''
+Check 'holyshell REPL continues an incomplete expression' ($contOut.Trim()) '5'
+$runErrOut = ((@('Nope(1);', '2 + 2;', ':q') -join "`n" | & $shell) | Out-String) -replace "`r", ''
+Check 'holyshell REPL reports a runtime error' ($runErrOut -match 'runtime error:.*Nope') $true
+Check 'holyshell REPL survives a runtime error' ($runErrOut -match '(?m)^4$') $true
+
 Write-Output ''
 Write-Output ("{0} passed, {1} failed" -f $pass, $fail)
 if ($fail -gt 0) { exit 1 }
