@@ -1,0 +1,6 @@
+# build outputs from build.ps1
+build/
+*.obj
+*.exe
+*.pdb
+*.ilk
