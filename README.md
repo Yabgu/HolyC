@@ -70,6 +70,27 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 
 Nothing in `Compiler/` has been modified. The TempleOS tree builds as before.
 
+## Self-hosting: `stage1/`
+
+`stage1/` is a HolyC compiler written in HolyC, compiled first by `hcc` and
+then by itself:
+
+```
+hcc run stage1/holyc.HC compile <input.HC> -o <output.hcb>
+hcc run stage1/holyc.HC run     <input.HC> [-- args...]
+hcc run stage1/holyc.HC exec    <input.hcb> [-- args...]
+```
+
+Stage 2 (the image Stage 0 builds from it) compiles the same source to Stage 3,
+and the two images are **byte-for-byte identical** -- the fixed point that says
+HolyC compiles HolyC. Stage 2 also reproduces `hcc`'s output for every sample
+program. See [stage1/README.md](stage1/README.md).
+
+```
+pwsh -File stage1/test_bootstrap.ps1   # 24 checks, ~40 minutes
+pwsh -File hcc/run_tests.ps1           # the whole suite, incl. the bootstrap
+```
+
 ## Which track to grow
 
 `hcc` is a reimplementation: fast, verifiable, not byte-compatible with

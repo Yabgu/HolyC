@@ -1,6 +1,12 @@
 # run_tests.ps1 -- acceptance tests for hcc.
 # Covers: compiled execution, interpreter agreement, parameter mapping,
-# JIT classification, and lexing the in-repo fixture.
+# JIT classification, lexing the in-repo fixture, and the Stage 1 self-hosting
+# bootstrap (HolyC compiling HolyC).
+#
+#   pwsh -File hcc/run_tests.ps1                  everything
+#   pwsh -File hcc/run_tests.ps1 -SkipBootstrap   skip the slow bootstrap
+param([switch]$SkipBootstrap)
+
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -258,6 +264,31 @@ $prep = Run-Hcc @('run', (Join-Path $here 'tests\stage0_prep.HC'))
 Check 'include resolves beside the includer' ($prep.Out -match 'greet=included!') $true
 Check 'include cycle is reported' ((Run-Hcc @('lex', (Join-Path $here 'tests\pp_cycle.HC'))).Out -match 'include cycle') $true
 Check 'missing include is reported' ((Run-Hcc @('lex', (Join-Path $here 'tests\pp_missing.HC'))).Out -match 'cannot find') $true
+
+# ------------------------------------------- 13. Stage 1 self-hosting bootstrap
+# `stage1/holyc.HC` is a HolyC compiler written in HolyC. `stage1/test_bootstrap.ps1`
+# checks the whole chain: Stage 0 (hcc) compiles Stage 1 to stage2.hcb, Stage 2
+# compiles the same source to stage3.hcb, and those two images must be identical
+# byte for byte. It also requires Stage 2 to reproduce hcc's own output for every
+# sample program. That is the milestone-5 gate, so it runs here too; -SkipBootstrap
+# is for iterating on the C side without paying for the deep computation.
+if (-not $SkipBootstrap) {
+  $boot = Join-Path $here '..\stage1\test_bootstrap.ps1'
+  if (-not (Test-Path $boot)) { throw "missing bootstrap script: $boot" }
+  Write-Output ''
+  Write-Output '== Stage 1 bootstrap (stage1/test_bootstrap.ps1) =='
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $bootOut = & pwsh -NoProfile -File $boot 2>&1
+  $bootCode = $LASTEXITCODE
+  $ErrorActionPreference = $prev
+  foreach ($line in ($bootOut | Out-String) -split "`n" | Where-Object { $_ -match '^(PASS|FAIL|==|\s+stage)' }) {
+    Write-Output $line.TrimEnd()
+  }
+  $last = ($bootOut | Out-String) -split "`n" | Where-Object { $_ -match 'passed, .* failed' }
+  if ($last) { Write-Output $last.Trim() }
+  Check 'Stage 1 bootstrap' $bootCode 0
+}
 
 Write-Output ''
 Write-Output ("{0} passed, {1} failed" -f $pass, $fail)

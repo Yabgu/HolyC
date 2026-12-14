@@ -210,3 +210,54 @@ add_test(NAME holyshell_repl
     -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/holyshell/tests/repl_session.txt
     -DEXPECT=${CMAKE_CURRENT_SOURCE_DIR}/holyshell/tests/repl_expected.txt
     -P ${CMAKE_CURRENT_SOURCE_DIR}/holyshell/tests/run_repl.cmake)
+
+# ------------------------------------------- Stage 1 self-hosting bootstrap
+# Stage 1 is the HolyC compiler written in HolyC (stage1/holyc.HC). The Stage 0
+# `hcc` compiles it to stage2.hcb, stage2 compiles the same source to
+# stage3.hcb, and the two images must be byte-identical: the fixed point that
+# proves HolyC compiles HolyC. `stage1_bootstrap` additionally checks that
+# Stage 2 reproduces hcc's own output for every sample program.
+#
+# The bootstrap is a deep computation -- a bytecode VM, inside the Stage 0
+# interpreter, running a compiler over its own ten-thousand-line source -- so
+# it is annotated with a generous TIMEOUT. It is small and self-contained: no
+# external toolchain, no network, read-only against the source tree.
+set(HOLYC_STAGE1  "${CMAKE_CURRENT_SOURCE_DIR}/stage1")
+set(HOLYC_STAGE1_OUT "${CMAKE_CURRENT_BINARY_DIR}/stage1")
+file(MAKE_DIRECTORY "${HOLYC_STAGE1_OUT}")
+
+# Stage 1 -> Stage 2. Left in the build tree for the later stages to use.
+add_test(NAME stage1_self_compile
+  COMMAND hcc run "${HOLYC_STAGE1}/holyc.HC"
+          compile "${HOLYC_STAGE1}/holyc.HC"
+          -o "${HOLYC_STAGE1_OUT}/stage2.hcb")
+set_tests_properties(stage1_self_compile PROPERTIES
+  TIMEOUT 3600
+  PASS_REGULAR_EXPRESSION "")
+
+# Stage 2 -> Stage 3, then the byte-for-byte fixed point. This is the check the
+# milestone is about, so it stands on its own (run_diff.cmake does the work).
+add_test(NAME stage1_fixed_point
+  COMMAND ${CMAKE_COMMAND}
+    -DHCC=$<TARGET_FILE:hcc>
+    -DSRC=${HOLYC_STAGE1}/holyc.HC
+    -DSTAGE2=${HOLYC_STAGE1_OUT}/stage2.hcb
+    -DSTAGE3=${HOLYC_STAGE1_OUT}/stage3.hcb
+    -P ${HOLYC_TESTS}/stage1_fixed_point.cmake)
+set_tests_properties(stage1_fixed_point PROPERTIES
+  TIMEOUT 7200
+  DEPENDS stage1_self_compile)
+
+# Stage 2 must reproduce hcc's output for every sample program.
+add_test(NAME stage2_differential
+  COMMAND ${CMAKE_COMMAND}
+    -DHCC=$<TARGET_FILE:hcc>
+    -DSRC=${HOLYC_STAGE1}/holyc.HC
+    -DSTAGE2=${HOLYC_STAGE1_OUT}/stage2.hcb
+    -DTESTS=${HOLYC_TESTS}
+    -DEXAMPLES=${HOLYC_EXAMPLES}
+    -DOUT=${HOLYC_STAGE1_OUT}
+    -P ${HOLYC_TESTS}/stage2_differential.cmake)
+set_tests_properties(stage2_differential PROPERTIES
+  TIMEOUT 7200
+  DEPENDS stage1_self_compile)
